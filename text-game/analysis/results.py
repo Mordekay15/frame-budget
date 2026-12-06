@@ -194,12 +194,13 @@ def consistency_table(t, spells):
     r = s[s.k > 0].assign(same=lambda x: x.dec == x.first_dec, same_el=lambda x: x.element == x.first_el)
     per_game = r.groupby(key).agg(same=("same", "mean"), same_el=("same_el", "mean"), n=("same", "size")).reset_index()
 
-    rows = []
+    rows, cons = [], []
     order = [("rules", 0), ("blocking", 0)] + [(a, d) for a in ARCHS for d in DEADLINES]
     for arch, d in order:
         pg = per_game[(per_game.arch == arch) & (per_game.deadline_ms == d)]
         if pg.empty:
             continue
+        cons.append({"arch": arch, "deadline": d, "same": pg.same.mean(), "same_ci": ci95(list(pg.same))})
         rows.append([arch, dl_label(d), str(int(pg.n.sum())), f"{pct(pg.same.mean())} ± {100 * ci95(list(pg.same)):.0f}",
                      pct(pg.same_el.mean())])
     t.add("Consistency during play: repeated spells that get the same decision as their first cast", "sweep-consistency",
@@ -208,6 +209,7 @@ def consistency_table(t, spells):
           "Async loses consistency where the deadline sits inside the latency spread, so network timing picks Jev or the rules. "
           "Cache is low at tight deadlines because the first cast falls back to the rules while Jev's late answer is stored, "
           "so later casts switch to Jev's reading.", align="llrrr")
+    return pd.DataFrame(cons)
 
 
 # ------------------------------------------------------------------ figures
@@ -253,9 +255,9 @@ def fig_lines(c, out, name, col, ylabel, ci=None, refs=(), percent=True, ylim=No
         y = r[col]
         ax.errorbar(r.deadline, y, yerr=r[ci] if ci else None, color=COLOR[arch], marker=MARKER[arch], ls=LINE[arch],
                     capsize=3, label=arch, markeredgecolor="white", markeredgewidth=1)
-    for label, value in refs:
+    for label, value, *va in refs:  # optional third item: label alignment, for references close together
         ax.axhline(value, color=REF, lw=1.2, ls=":")
-        ax.text(DEADLINES[-1] + 8, value, label, va="center", color=INK2, fontsize=8)
+        ax.text(DEADLINES[-1] + 8, value, label, va=va[0] if va else "center", color=INK2, fontsize=8)
     deadline_axis(ax)
     ax.set_xlim(20, 380)
     if ylim:
@@ -311,7 +313,7 @@ def main():
     t = Tables()
     step0_tables(t, s0, sweep_lat)
     sweep_tables(t, c, games)
-    consistency_table(t, spells)
+    cons = consistency_table(t, spells)
     head = f"# Results tables\n\nFrom `{a.sweep}` ({len(games)} games, {len(spells)} spells) and {s0.file.nunique()} Step 0 runs ({len(s0)} requests). Made by analysis/results.py.\n"
     open(os.path.join(a.out, "tables.md"), "w").write(head + "\n" + "\n".join(t.md))
     open(os.path.join(a.out, "tables.tex"), "w").write("% needs \\usepackage{booktabs}\n" + "\n".join(t.tex))
@@ -327,7 +329,11 @@ def main():
               refs=[(f"blocking {blocking.acc:.0%}", blocking.acc), (f"rules {rules.acc:.0%}", rules.acc)], ylim=(0.5, 1.0))
     fig_cost(c, a.out)
     fig_blocking(spells, a.out)
-    print(f"Written {a.out}/tables.md, tables.tex and 6 figures.")
+    cr = cons.set_index("arch")
+    fig_lines(cons, a.out, "fig7_consistency", "same", "repeated casts with the same decision", ci="same_ci",
+              refs=[(f"rules {cr.same['rules']:.0%}", cr.same["rules"], "bottom"),
+                    (f"blocking {cr.same['blocking']:.0%}", cr.same["blocking"], "top")], ylim=(0.2, 1.04))
+    print(f"Written {a.out}/tables.md, tables.tex and 7 figures.")
 
 
 if __name__ == "__main__":
