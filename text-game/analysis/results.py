@@ -21,6 +21,7 @@ import os
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.patches  # noqa: F401  (legend patches in fig_sources)
 import matplotlib.pyplot as plt
 import pandas as pd
 
@@ -301,6 +302,55 @@ def fig_blocking(spells, out):
     save(fig, "fig6_blocking_freeze", out)
 
 
+# Who decided each spell: the model (split by where its answer came from) or the parser.
+SOURCES = ["jev", "cache", "prefetch", "rules"]
+SOURCE_COLOR = {"jev": "#1d4f91", "cache": "#4f8fd9", "prefetch": "#a6c8f0", "rules": "#d9d7d2"}
+SOURCE_TEXT = {
+    "en": {"jev": "model, answer in time", "cache": "model, from the cache", "prefetch": "model, prefetched",
+           "rules": "parser (fallback)", "y": "share of spells", "x": "deadline, ms", "fr": "fr",
+           "async": "async", "cache_t": "cache", "prefetch_t": "prefetch"},
+    "ru": {"jev": "модель, ответ вовремя", "cache": "модель, из кэша", "prefetch": "модель, предв. выборка",
+           "rules": "парсер (резервный вариант)", "y": "доля заклинаний", "x": "срок, мс", "fr": "к.",
+           "async": "асинхронная", "cache_t": "кэш", "prefetch_t": "предв. выборка"},
+}
+
+
+def fig_sources(spells, out, lang="en"):
+    """Stacked bars per architecture and deadline: the share of spells decided by each source,
+    averaged over games like the other figures. The gray (parser) part is the fallback rate."""
+    tx = SOURCE_TEXT[lang]
+    s = spells[spells.arch.isin(ARCHS)]
+    per_game = (s.groupby(["arch", "deadline_ms", "skill", "seed"])["source"]
+                .value_counts(normalize=True).unstack(fill_value=0).reindex(columns=SOURCES, fill_value=0))
+    share = per_game.groupby(level=["arch", "deadline_ms"]).mean() * 100
+    fig, axs = plt.subplots(1, 3, figsize=(9, 3.6), sharey=True)
+    for ax, arch in zip(axs, ARCHS):
+        bottom = [0.0] * len(DEADLINES)
+        for src in SOURCES:
+            v = [share.loc[(arch, d), src] for d in DEADLINES]
+            if not any(v):
+                continue
+            ax.bar(range(len(DEADLINES)), v, bottom=bottom, color=SOURCE_COLOR[src], width=0.7,
+                   edgecolor="white", linewidth=1)
+            if src == "rules":
+                for i, (b, x) in enumerate(zip(bottom, v)):
+                    if x >= 5:
+                        ax.text(i, b + x / 2, f"{x:.0f}%", ha="center", va="center", fontsize=8, color=INK)
+            bottom = [b + x for b, x in zip(bottom, v)]
+        ax.set_title(tx[arch if arch == "async" else arch + "_t"], fontsize=10, color=INK)
+        ax.set_xticks(range(len(DEADLINES)))
+        ax.set_xticklabels([f"{d}\n({frames(d)} {tx['fr']})" for d in DEADLINES], fontsize=8)
+        ax.set_ylim(0, 100)
+        ax.grid(axis="x", visible=False)
+        ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(100))
+    axs[0].set_ylabel(tx["y"])
+    axs[1].set_xlabel(tx["x"])
+    handles = [matplotlib.patches.Patch(color=SOURCE_COLOR[src]) for src in SOURCES]
+    fig.legend(handles, [tx[src] for src in SOURCES], loc="lower center", ncol=4, bbox_to_anchor=(0.5, -0.08), fontsize=9)
+    fig.tight_layout()
+    save(fig, "fig8_who_decided" + ("" if lang == "en" else "_" + lang), out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sweep", default=max(glob.glob("results/sim/live-*"), default=None))
@@ -333,7 +383,9 @@ def main():
     fig_lines(cons, a.out, "fig7_consistency", "same", "repeated casts with the same decision", ci="same_ci",
               refs=[(f"rules {cr.same['rules']:.0%}", cr.same["rules"], "bottom"),
                     (f"blocking {cr.same['blocking']:.0%}", cr.same["blocking"], "top")], ylim=(0.2, 1.04))
-    print(f"Written {a.out}/tables.md, tables.tex and 7 figures.")
+    fig_sources(spells, a.out, "en")
+    fig_sources(spells, a.out, "ru")
+    print(f"Written {a.out}/tables.md, tables.tex and 8 figures (Figure 8 in English and Russian).")
 
 
 if __name__ == "__main__":
